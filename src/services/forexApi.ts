@@ -39,7 +39,7 @@ interface FrankfurterSeriesResponse {
 
 export async function fetchPairHistory(
   pair: CurrencyPair,
-  days = 120,
+  days = 365,
 ): Promise<Candle[]> {
   const start = formatDate(daysAgo(days));
   const end = formatDate(new Date());

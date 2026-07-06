@@ -7,9 +7,9 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['favicon.svg'],
       manifest: {
-        name: 'Forex Market Scanner',
-        short_name: 'ForexScan',
-        description: 'Scan major forex pairs with technical analysis signals',
+        name: 'Forex Prop Scanner',
+        short_name: 'PropScan',
+        description: 'Prop-firm forex scanner with 365-day backtesting and 35% win rate targeting',
         theme_color: '#0a1628',
         background_color: '#060d18',
         display: 'standalone',

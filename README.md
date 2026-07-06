@@ -1,16 +1,29 @@
-# Forex Market Scanner PWA
+# Forex Prop Scanner PWA
 
-A Progressive Web App that scans major forex currency pairs and surfaces **BUY**, **SELL**, and **HOLD** signals using technical analysis (RSI, MACD, SMA/EMA crossovers).
+A Progressive Web App that scans major forex pairs and surfaces **prop-firm qualified** trade setups — pairs where a 365-day backtest shows **≥35% win rate** with positive expectancy at **1:2.5 risk/reward**.
 
-> **Disclaimer:** No trading system can guarantee wins. Forex trading involves substantial risk of loss. Signals are for educational purposes only and are not financial advice.
+> **Disclaimer:** Past backtest performance does not guarantee future results. Forex trading involves substantial risk. Not financial advice.
+
+## Prop firm strategy
+
+| Parameter | Value |
+|-----------|-------|
+| Target win rate | ≥35% |
+| Reward ratio | 1:2.5 |
+| Stop loss | 1.5× ATR(14) |
+| Risk per trade | 1% of account |
+| Backtest period | 365 days |
+| Min trades | 6 closed trades |
+
+At 35% win rate with 1:2.5 R:R, expectancy = `0.35 × 2.5 − 0.65 × 1 = +0.225R` per trade — viable for prop firm challenges when combined with strict risk management.
 
 ## Features
 
-- Scans 10 major pairs (EUR/USD, GBP/USD, USD/JPY, and more)
-- Technical indicators: RSI, MACD, SMA20/50, EMA12/26
-- Confidence scoring with filterable signal cards
-- Installable PWA with offline shell and API caching
-- Mobile-first dark UI
+- **Prop Qualified filter** — only live setups where the pair's backtest meets the 35% threshold
+- **365-day backtesting** with ATR-based stops and take-profits
+- **Trade plans** with entry, SL, TP, and position sizing
+- **Confluence scoring** — RSI + trend + MACD + EMA alignment required
+- Installable PWA with offline shell
 
 ## Quick start
 
@@ -30,7 +43,7 @@ npm run preview
 
 ## Data source
 
-Daily exchange rates from the [Frankfurter API](https://www.frankfurter.app) (ECB reference rates). Not real-time tick data — suitable for swing/position-style analysis, not scalping.
+Daily ECB reference rates via [Frankfurter API](https://www.frankfurter.app). Suitable for swing-style prop trading, not scalping.
 
 ## License
 

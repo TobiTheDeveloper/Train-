@@ -25,6 +25,27 @@ export interface IndicatorSnapshot {
   trend: 'bullish' | 'bearish' | 'neutral';
 }
 
+export interface TradePlan {
+  entry: number;
+  stopLoss: number;
+  takeProfit: number;
+  riskPct: number;
+  rewardRatio: number;
+  riskAmount: number;
+  potentialReward: number;
+}
+
+export interface BacktestResult {
+  trades: number;
+  wins: number;
+  losses: number;
+  winRate: number;
+  expectancy: number;
+  totalR: number;
+  rewardRatio: number;
+  qualified: boolean;
+}
+
 export interface TradeSignal {
   pair: CurrencyPair;
   direction: SignalDirection;
@@ -35,10 +56,26 @@ export interface TradeSignal {
   indicators: IndicatorSnapshot;
   reasons: string[];
   scannedAt: string;
+  propFirm?: PropFirmSignal;
+}
+
+export interface PropFirmSignal {
+  qualified: boolean;
+  backtest: BacktestResult;
+  tradePlan: TradePlan | null;
+  confluence: number;
+  edgeLabel: string;
 }
 
 export interface ScanResult {
   signals: TradeSignal[];
+  propSignals: TradeSignal[];
   scannedAt: string;
   pairCount: number;
+  propQualifiedCount: number;
+  aggregateBacktest: {
+    avgWinRate: number;
+    avgExpectancy: number;
+    qualifiedPairs: number;
+  };
 }

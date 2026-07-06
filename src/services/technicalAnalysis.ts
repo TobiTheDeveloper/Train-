@@ -70,10 +70,27 @@ function computeMacd(closes: number[]): {
   return { macd, signal, histogram };
 }
 
-export function analyzeCandles(candles: Candle[]): IndicatorSnapshot | null {
-  if (candles.length < 55) return null;
+/** ATR from close-only data (approximates true range via |close - prevClose|) */
+export function computeAtr(closes: number[], period = 14): number[] {
+  const tr: number[] = [0];
+  for (let i = 1; i < closes.length; i++) {
+    tr.push(Math.abs(closes[i] - closes[i - 1]));
+  }
+  return sma(tr, period);
+}
 
-  const closes = candles.map((c) => c.close);
+export function analyzeCandles(candles: Candle[]): IndicatorSnapshot | null {
+  return analyzeCandlesAt(candles, candles.length - 1);
+}
+
+export function analyzeCandlesAt(
+  candles: Candle[],
+  index: number,
+): IndicatorSnapshot | null {
+  if (index < 54 || candles.length < 55) return null;
+
+  const slice = candles.slice(0, index + 1);
+  const closes = slice.map((c) => c.close);
   const last = closes.length - 1;
   const price = closes[last];
 
@@ -108,9 +125,50 @@ export function analyzeCandles(candles: Candle[]): IndicatorSnapshot | null {
   };
 }
 
+export function getAtrAt(candles: Candle[], index: number, period = 14): number {
+  const closes = candles.slice(0, index + 1).map((c) => c.close);
+  const atrSeries = computeAtr(closes, period);
+  const val = atrSeries[atrSeries.length - 1];
+  return Number.isFinite(val) ? val : closes[closes.length - 1] * 0.005;
+}
+
+export function getRsiAt(candles: Candle[], index: number): number | undefined {
+  const closes = candles.slice(0, index + 1).map((c) => c.close);
+  const rsiSeries = computeRsi(closes);
+  const val = rsiSeries[rsiSeries.length - 1];
+  return Number.isFinite(val) ? val : undefined;
+}
+
 export function pctChange(candles: Candle[], days = 1): number {
   if (candles.length < days + 1) return 0;
   const current = candles[candles.length - 1].close;
   const previous = candles[candles.length - 1 - days].close;
   return ((current - previous) / previous) * 100;
+}
+
+export function buildTradePlan(
+  direction: 'BUY' | 'SELL',
+  entry: number,
+  atr: number,
+  rewardRatio: number,
+  atrSlMultiplier: number,
+): { stopLoss: number; takeProfit: number; riskPips: number; rewardPips: number } {
+  const slDistance = atr * atrSlMultiplier;
+  const tpDistance = slDistance * rewardRatio;
+
+  if (direction === 'BUY') {
+    return {
+      stopLoss: entry - slDistance,
+      takeProfit: entry + tpDistance,
+      riskPips: slDistance,
+      rewardPips: tpDistance,
+    };
+  }
+
+  return {
+    stopLoss: entry + slDistance,
+    takeProfit: entry - tpDistance,
+    riskPips: slDistance,
+    rewardPips: tpDistance,
+  };
 }

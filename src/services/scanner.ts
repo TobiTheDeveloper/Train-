@@ -1,126 +1,56 @@
+import { PROP_FIRM, PROP_CHALLENGE } from '../config/propFirm';
 import { fetchAllPairHistories, MAJOR_PAIRS } from './forexApi';
-import { analyzeCandles, pctChange } from './technicalAnalysis';
-import type { ScanResult, SignalDirection, TradeSignal } from '../types';
+import { backtestPair } from './backtest';
+import { evaluatePropSignal, meetsPropScoreThreshold } from './signalEngine';
+import {
+  analyzeCandles,
+  buildTradePlan,
+  getAtrAt,
+  getRsiAt,
+  pctChange,
+} from './technicalAnalysis';
+import type { PropFirmSignal, ScanResult, TradePlan, TradeSignal } from '../types';
 
-interface ScoredSignal {
-  direction: SignalDirection;
-  score: number;
-  reasons: string[];
-}
-
-function scoreIndicators(
-  indicators: NonNullable<ReturnType<typeof analyzeCandles>>,
-  candles: { close: number }[],
-): ScoredSignal {
-  let buyScore = 0;
-  let sellScore = 0;
-  const reasons: string[] = [];
-
-  const prevMacdHist =
-    candles.length >= 2
-      ? indicators.macdHistogram // simplified; histogram direction from current value
-      : 0;
-
-  // RSI
-  if (indicators.rsi < 30) {
-    buyScore += 25;
-    reasons.push(`RSI oversold at ${indicators.rsi.toFixed(1)}`);
-  } else if (indicators.rsi > 70) {
-    sellScore += 25;
-    reasons.push(`RSI overbought at ${indicators.rsi.toFixed(1)}`);
-  } else if (indicators.rsi >= 45 && indicators.rsi <= 55) {
-    reasons.push(`RSI neutral at ${indicators.rsi.toFixed(1)}`);
-  } else if (indicators.rsi < 45) {
-    buyScore += 10;
-    reasons.push(`RSI leaning bearish (${indicators.rsi.toFixed(1)}) — potential bounce`);
-  } else {
-    sellScore += 10;
-    reasons.push(`RSI leaning bullish (${indicators.rsi.toFixed(1)}) — potential pullback`);
-  }
-
-  // MACD crossover & histogram
-  if (indicators.macd > indicators.macdSignal) {
-    buyScore += 20;
-    reasons.push('MACD above signal line (bullish momentum)');
-  } else {
-    sellScore += 20;
-    reasons.push('MACD below signal line (bearish momentum)');
-  }
-
-  if (indicators.macdHistogram > 0 && prevMacdHist <= indicators.macdHistogram) {
-    buyScore += 10;
-    reasons.push('MACD histogram expanding bullish');
-  } else if (indicators.macdHistogram < 0) {
-    sellScore += 10;
-    reasons.push('MACD histogram negative');
-  }
-
-  // Moving average trend
-  if (indicators.trend === 'bullish') {
-    buyScore += 25;
-    reasons.push('Price above SMA20 > SMA50 (uptrend)');
-  } else if (indicators.trend === 'bearish') {
-    sellScore += 25;
-    reasons.push('Price below SMA20 < SMA50 (downtrend)');
-  } else {
-    reasons.push('Moving averages mixed (sideways)');
-  }
-
-  // EMA crossover
-  if (indicators.ema12 > indicators.ema26) {
-    buyScore += 10;
-    reasons.push('EMA12 above EMA26');
-  } else {
-    sellScore += 10;
-    reasons.push('EMA12 below EMA26');
-  }
-
-  // Price vs SMA20
-  const distFromSma20 =
-    ((indicators.price - indicators.sma20) / indicators.sma20) * 100;
-  if (distFromSma20 < -0.3) {
-    buyScore += 10;
-    reasons.push(`Price ${Math.abs(distFromSma20).toFixed(2)}% below SMA20`);
-  } else if (distFromSma20 > 0.3) {
-    sellScore += 10;
-    reasons.push(`Price ${distFromSma20.toFixed(2)}% above SMA20`);
-  }
-
-  const diff = buyScore - sellScore;
-  const maxScore = 100;
-
-  if (Math.abs(diff) < 15) {
-    return {
-      direction: 'HOLD',
-      score: 50,
-      reasons: [...reasons, 'Mixed signals — no clear edge'],
-    };
-  }
-
-  if (diff > 0) {
-    return {
-      direction: 'BUY',
-      score: Math.min(maxScore, 50 + diff),
-      reasons,
-    };
-  }
+function buildDirectionalTradePlan(
+  direction: 'BUY' | 'SELL',
+  entry: number,
+  atr: number,
+): TradePlan {
+  const plan = buildTradePlan(
+    direction,
+    entry,
+    atr,
+    PROP_FIRM.rewardRatio,
+    PROP_FIRM.atrSlMultiplier,
+  );
 
   return {
-    direction: 'SELL',
-    score: Math.min(maxScore, 50 + Math.abs(diff)),
-    reasons,
+    entry,
+    stopLoss: plan.stopLoss,
+    takeProfit: plan.takeProfit,
+    riskPct: PROP_FIRM.riskPerTradePct,
+    rewardRatio: PROP_FIRM.rewardRatio,
+    riskAmount: PROP_FIRM.riskPerTradePct,
+    potentialReward: PROP_FIRM.riskPerTradePct * PROP_FIRM.rewardRatio,
   };
 }
 
-function toConfidence(score: number, direction: SignalDirection): number {
-  if (direction === 'HOLD') return Math.max(0, 100 - score);
-  return score;
+function edgeLabel(backtestWinRate: number, expectancy: number): string {
+  if (backtestWinRate >= 45) return 'Strong edge';
+  if (backtestWinRate >= PROP_FIRM.minWinRate && expectancy >= 0.15) return 'Prop viable';
+  if (backtestWinRate >= PROP_FIRM.minWinRate) return 'Meets 35% target';
+  return 'Below threshold';
 }
 
 export async function scanMarket(): Promise<ScanResult> {
   const histories = await fetchAllPairHistories(MAJOR_PAIRS);
   const scannedAt = new Date().toISOString();
   const signals: TradeSignal[] = [];
+  const propSignals: TradeSignal[] = [];
+
+  let winRateSum = 0;
+  let expectancySum = 0;
+  let qualifiedPairs = 0;
 
   for (const pair of MAJOR_PAIRS) {
     const candles = histories.get(pair.id);
@@ -129,31 +59,90 @@ export async function scanMarket(): Promise<ScanResult> {
     const indicators = analyzeCandles(candles);
     if (!indicators) continue;
 
-    const scored = scoreIndicators(indicators, candles);
+    const prevRsi = getRsiAt(candles, candles.length - 2);
+    const evaluation = evaluatePropSignal(indicators, prevRsi);
+    const backtest = backtestPair(candles);
     const change24h = pctChange(candles, 1);
 
-    signals.push({
+    if (backtest.qualified) {
+      qualifiedPairs++;
+      winRateSum += backtest.winRate;
+      expectancySum += backtest.expectancy;
+    }
+
+    const confidence =
+      evaluation.direction === 'HOLD'
+        ? Math.max(0, 100 - evaluation.score)
+        : evaluation.score;
+
+    const atr = getAtrAt(candles, candles.length - 1);
+    const meetsLiveThreshold = meetsPropScoreThreshold(
+      evaluation.score,
+      evaluation.direction,
+    );
+
+    const propQualified =
+      backtest.qualified &&
+      meetsLiveThreshold &&
+      evaluation.direction !== 'HOLD';
+
+    const tradePlan =
+      propQualified && evaluation.direction !== 'HOLD'
+        ? buildDirectionalTradePlan(
+            evaluation.direction,
+            indicators.price,
+            atr,
+          )
+        : null;
+
+    const propFirm: PropFirmSignal = {
+      qualified: propQualified,
+      backtest,
+      tradePlan,
+      confluence: evaluation.confluence,
+      edgeLabel: edgeLabel(backtest.winRate, backtest.expectancy),
+    };
+
+    const signal: TradeSignal = {
       pair,
-      direction: scored.direction,
-      confidence: toConfidence(scored.score, scored.direction),
-      score: scored.score,
+      direction: evaluation.direction,
+      confidence,
+      score: evaluation.score,
       price: indicators.price,
       change24h,
       indicators,
-      reasons: scored.reasons.slice(0, 5),
+      reasons: evaluation.reasons.slice(0, 6),
       scannedAt,
-    });
+      propFirm,
+    };
+
+    signals.push(signal);
+    if (propQualified) propSignals.push(signal);
   }
 
   signals.sort((a, b) => {
+    const aProp = a.propFirm?.qualified ? 1 : 0;
+    const bProp = b.propFirm?.qualified ? 1 : 0;
+    if (bProp !== aProp) return bProp - aProp;
     if (a.direction === 'HOLD' && b.direction !== 'HOLD') return 1;
     if (b.direction === 'HOLD' && a.direction !== 'HOLD') return -1;
     return b.confidence - a.confidence;
   });
 
+  propSignals.sort((a, b) => (b.propFirm?.backtest.winRate ?? 0) - (a.propFirm?.backtest.winRate ?? 0));
+
   return {
     signals,
+    propSignals,
     scannedAt,
     pairCount: signals.length,
+    propQualifiedCount: propSignals.length,
+    aggregateBacktest: {
+      avgWinRate: qualifiedPairs > 0 ? winRateSum / qualifiedPairs : 0,
+      avgExpectancy: qualifiedPairs > 0 ? expectancySum / qualifiedPairs : 0,
+      qualifiedPairs,
+    },
   };
 }
+
+export { PROP_FIRM, PROP_CHALLENGE };
